@@ -30,14 +30,14 @@ python ventajas/arbitraje.py monitor --minutos 30 --cada 10       # repetir y co
 Se emparejaron 76–78 partidos por fecha y abreviaturas. Comisiones: Kalshi 0,07·p·(1−p) y
 Polymarket deportes 0,05·p·(1−p) (cota alta). Juntas suman ~3 ¢ por contrato a precios de 50/50.
 
-Monitor el 20-dic de 23:08 a 23:45 UTC, con partidos en vivo, en tres versiones:
+Monitor el 20-dic de 23:08 a 23:38 UTC, con partidos en vivo, en tres versiones:
 
 1. **Con `bestAsk` de gamma (Polymarket)**: brechas netas de hasta 9 % durante minutos (p. ej.
    Broncos–Raiders). Eran **falsas**: gamma mostraba 0,54 cuando el libro real estaba en 0,64.
 2. **Con el libro del CLOB + `/markets` de Kalshi**: aparecen brechas de 10–19 % que duran entre 15 y
    45 s, justo después de un gol o un touchdown.
 3. **Confirmando cada señal contra el libro de órdenes de cada mercado** (`/markets/{ticker}/orderbook`
-   en Kalshi y `/book` en el CLOB): en 47 rondas hubo 19 señales y **las 19 dieron neto negativo**
+   en Kalshi y `/book` en el CLOB): en 47 rondas (23:30–23:38 UTC) hubo 19 señales y **las 19 dieron neto negativo**
    (−0,6 % a −4 %). El listado `/markets` de Kalshi también llega con atraso.
 
 En mercados grandes y sin partido en juego (Fed enero 2027: subida 25 pb a 0,84/0,85 en Kalshi y a
