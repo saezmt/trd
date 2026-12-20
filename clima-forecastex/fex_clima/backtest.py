@@ -2,8 +2,8 @@
 
 Para cada fecha con datos de ForecastEx y tres momentos de decisión:
   dia_anterior : NBS de las 12z del día anterior (decisión ~13:25 UTC del día anterior)
-  manana       : NBH de las 12z del mismo día + horas RTMA ya publicadas (~13:25 UTC)
-  mediodia     : NBH de las 18z del mismo día + horas RTMA ya publicadas (~19:25 UTC)
+  manana       : NBH de las 12z del mismo día + horas RTMA ya publicadas (~14:50 UTC)
+  mediodia     : NBH de las 18z del mismo día + horas RTMA ya publicadas (~20:50 UTC)
 
 La calibración se evalúa con validación cruzada dejando una fecha fuera: los
 parámetros de cada fecha se ajustan sin mirar esa fecha.
@@ -24,6 +24,7 @@ import pandas as pd
 from . import fex, nbm
 from .ciudades import CIUDADES, ESTACIONES
 from .modelo import (
+    DECISION_NBH,
     DEMORA_NBM,
     Calibracion,
     Pronostico,
@@ -79,6 +80,11 @@ def bajar_todo(fechas: list[date]):
     return boletines, reales, obs
 
 
+def obs_con_previo(obs, c, d):
+    """Horas del día y del anterior: el desvío temprano puede necesitar horas de la víspera."""
+    return obs.get((c, d - timedelta(days=1)), []) + obs.get((c, d), [])
+
+
 def construir_muestras(fechas, boletines, reales, obs):
     filas = []
     for d in fechas:
@@ -92,7 +98,7 @@ def construir_muestras(fechas, boletines, reales, obs):
             for hz, h in (("manana", 12), ("mediodia", 18)):
                 b = boletines.get((corrida(d, h), "nbh"), {}).get(est)
                 if b:
-                    p = pronostico_nbh(b, obs.get((c, d), []), d, tz, corrida(d, h) + DEMORA_NBM)
+                    p = pronostico_nbh(b, obs_con_previo(obs, c, d), d, tz, corrida(d, h) + DECISION_NBH)
                     filas.append((d, c, hz, p, real))
     return filas
 
@@ -168,6 +174,7 @@ def main():
             "k": round(cal_final.k, 2),
             "platt_a": round(cal_final.platt_a, 3),
             "platt_c": round(cal_final.platt_c, 3),
+            "peso_desvio_w": cal_final.w,
             "calibracion": [
                 {"tramo": str(i), "n": int(f.n), "p_media": round(f.p_media, 3), "real": round(f.real, 3)}
                 for i, f in tabla.iterrows()

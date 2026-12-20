@@ -1,0 +1,139 @@
+{
+ "operaciones_evaluadas": 57747,
+ "por_horizonte": {
+  "dia_anterior": {
+   "n": 17503,
+   "brier_modelo": 0.2297,
+   "brier_mercado": 0.1717
+  },
+  "manana": {
+   "n": 21844,
+   "brier_modelo": 0.2466,
+   "brier_mercado": 0.1714
+  },
+  "mediodia": {
+   "n": 18400,
+   "brier_modelo": 0.2233,
+   "brier_mercado": 0.1474
+  },
+  "todos": {
+   "n": 57747,
+   "brier_modelo": 0.2341,
+   "brier_mercado": 0.1639
+  }
+ },
+ "estrategia": {
+  "margen_0.03": {
+   "senales": 5985,
+   "aciertos": 0.397,
+   "pnl_total_usd": -241.17,
+   "pnl_por_contrato_usd": -0.0403,
+   "rentabilidad_sobre_costo": -0.092,
+   "pnl_esperado_por_modelo_usd": 1026.0,
+   "ic95_pnl_total_usd": [
+    -339.69,
+    -146.24
+   ],
+   "dias_con_senal": 26,
+   "dias_ganadores": 6,
+   "por_horizonte": {
+    "manana": {
+     "senales": 2324,
+     "pnl_usd": -125.72
+    },
+    "mediodia": {
+     "senales": 1026,
+     "pnl_usd": -19.11
+    },
+    "dia_anterior": {
+     "senales": 2635,
+     "pnl_usd": -96.34
+    }
+   }
+  },
+  "margen_0.05": {
+   "senales": 5494,
+   "aciertos": 0.376,
+   "pnl_total_usd": -240.76,
+   "pnl_por_contrato_usd": -0.0438,
+   "rentabilidad_sobre_costo": -0.1044,
+   "pnl_esperado_por_modelo_usd": 1031.35,
+   "ic95_pnl_total_usd": [
+    -333.33,
+    -150.83
+   ],
+   "dias_con_senal": 26,
+   "dias_ganadores": 6,
+   "por_horizonte": {
+    "manana": {
+     "senales": 2148,
+     "pnl_usd": -130.26
+    },
+    "mediodia": {
+     "senales": 932,
+     "pnl_usd": -19.22
+    },
+    "dia_anterior": {
+     "senales": 2414,
+     "pnl_usd": -91.28
+    }
+   }
+  },
+  "margen_0.10": {
+   "senales": 4442,
+   "aciertos": 0.337,
+   "pnl_total_usd": -233.15,
+   "pnl_por_contrato_usd": -0.0525,
+   "rentabilidad_sobre_costo": -0.1346,
+   "pnl_esperado_por_modelo_usd": 1012.44,
+   "ic95_pnl_total_usd": [
+    -316.98,
+    -148.94
+   ],
+   "dias_con_senal": 26,
+   "dias_ganadores": 4,
+   "por_horizonte": {
+    "manana": {
+     "senales": 1759,
+     "pnl_usd": -124.99
+    },
+    "mediodia": {
+     "senales": 749,
+     "pnl_usd": -23.47
+    },
+    "dia_anterior": {
+     "senales": 1934,
+     "pnl_usd": -84.69
+    }
+   }
+  },
+  "margen_0.15": {
+   "senales": 3578,
+   "aciertos": 0.31,
+   "pnl_total_usd": -199.71,
+   "pnl_por_contrato_usd": -0.0558,
+   "rentabilidad_sobre_costo": -0.1525,
+   "pnl_esperado_por_modelo_usd": 962.05,
+   "ic95_pnl_total_usd": [
+    -278.42,
+    -117.19
+   ],
+   "dias_con_senal": 26,
+   "dias_ganadores": 5,
+   "por_horizonte": {
+    "manana": {
+     "senales": 1416,
+     "pnl_usd": -111.75
+    },
+    "mediodia": {
+     "senales": 630,
+     "pnl_usd": -19.59
+    },
+    "dia_anterior": {
+     "senales": 1532,
+     "pnl_usd": -68.37
+    }
+   }
+  }
+ }
+}

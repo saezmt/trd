@@ -2,8 +2,11 @@
 
 Valor de resolución R = redondear(máx. de las temperaturas horarias RTMA del día local).
 Modelo: la parte aún desconocida del día, Y, sigue una normal
-    Y ~ N(f + sesgo_ciudad, s),  s = sqrt(s0² + (k·σ_nbm)²)
+    Y ~ N(f_w + sesgo_ciudad, s),  s = sqrt(s0² + (k·σ_nbm)²)
 y R = redondear(max(o, Y)), donde o es la máxima ya observada (si la hay).
+f_w es la máxima pronosticada para las horas que faltan después de sumar a cada hora
+w·Δ, con Δ = desvío medio (observado RTMA − pronóstico NBH) de las últimas horas ya
+observadas que la misma corrida pronosticaba. w se ajusta con los datos.
 """
 from __future__ import annotations
 
@@ -17,6 +20,10 @@ from .nbm import Boletin
 
 UTC = timezone.utc
 DEMORA_NBM = timedelta(minutes=85)  # el boletín de la corrida HH sale ~HH:20-HH:25 + 1 h
+# Decisión intradía: 2 h 50 min tras la corrida, cuando ya se publicaron las horas +1 y +2
+# del RTMA y se puede medir el desvío de esa misma corrida.
+DECISION_NBH = timedelta(hours=2, minutes=50)
+HORAS_DELTA = 3
 
 
 def horas_utc_del_dia(fecha: date, tz_nombre: str) -> list[datetime]:
@@ -32,11 +39,18 @@ def horas_utc_del_dia(fecha: date, tz_nombre: str) -> list[datetime]:
 
 @dataclass
 class Pronostico:
-    f: float | None  # máxima pronosticada para las horas que faltan
+    f: float | None  # máxima pronosticada para las horas que faltan (sin corregir)
     sd: float  # desviación del NBM en la hora de la máxima
     o: float | None  # máxima ya observada (sin redondear)
     horas_obs: int
     horas_pron: int
+    resto: tuple[tuple[float, float], ...] = ()  # (TMP, TSD) de cada hora que falta
+    delta: float = 0.0  # desvío observado − pronóstico en las últimas horas
+
+    def f_w(self, w: float) -> float | None:
+        if not self.resto or w == 0 or self.delta == 0:
+            return self.f
+        return max(t for t, _ in self.resto) + w * self.delta
 
 
 def pronostico_nbs(nbs: Boletin, fecha: date, tz_nombre: str) -> Pronostico:
@@ -62,17 +76,24 @@ def pronostico_nbh(
 ) -> Pronostico:
     """Pronóstico intradía: máxima observada hasta la decisión + NBH horario para el resto."""
     horas = horas_utc_del_dia(fecha, tz_nombre)
+    del_dia = set(horas)
     vistas = {
         h.hora_local.astimezone(UTC): h.temp_f
         for h in obs
-        if h.publicada_utc is not None and h.publicada_utc <= decision_utc
+        if h.publicada_utc is not None
+        and h.publicada_utc <= decision_utc
+        and h.hora_local.astimezone(UTC) in del_dia
     }
     o = max(vistas.values()) if vistas else None
     cand = [(nbh.tmp[h][0], nbh.tmp[h][1] or 2) for h in horas if h not in vistas and h in nbh.tmp]
+    # Desvío de esta misma corrida en las últimas horas observadas (de este día o del anterior).
+    todas = {h.hora_local.astimezone(UTC): h.temp_f for h in obs if h.publicada_utc and h.publicada_utc <= decision_utc}
+    comunes = sorted(h for h in todas if h in nbh.tmp)[-HORAS_DELTA:]
+    delta = sum(todas[h] - nbh.tmp[h][0] for h in comunes) / len(comunes) if comunes else 0.0
     if not cand:
         return Pronostico(None, 1, o, len(vistas), 0)
     f, sd = max(cand)
-    return Pronostico(float(f), float(sd), o, len(vistas), len(cand))
+    return Pronostico(float(f), float(sd), o, len(vistas), len(cand), tuple(cand), delta)
 
 
 def _phi(z: float) -> float:
@@ -87,10 +108,11 @@ class Calibracion:
     k: float = 0.5
     platt_a: float = 1.0  # recalibración final: p' = σ(a·logit(p) + c)
     platt_c: float = 0.0
+    w: float = 0.0  # peso del desvío observado − pronóstico
 
     def mu(self, ciudad: str, p: Pronostico) -> float:
         b = (self.sesgo_ciudad or {}).get(ciudad, self.sesgo_global)
-        return p.f + b
+        return p.f_w(self.w) + b
 
     def s(self, p: Pronostico) -> float:
         return math.sqrt(self.s0**2 + (self.k * p.sd) ** 2)
@@ -144,6 +166,17 @@ def _ll_np(f, sd, real, censurada, b, s0, k):
 
 
 def ajustar(muestras: list[tuple[str, Pronostico, int]], tau: float = 1.0, iteraciones: int = 4) -> Calibracion:
+    """Ajusta para cada peso w del desvío y se queda con el de mayor verosimilitud."""
+    con_delta = any(p.delta for _, p, _ in muestras)
+    mejor, mejor_ll = None, -math.inf
+    for w in ((0.0, 0.25, 0.5, 0.75, 1.0) if con_delta else (0.0,)):
+        cal, ll = _ajustar_w(muestras, w, tau, iteraciones)
+        if ll > mejor_ll:
+            mejor, mejor_ll = cal, ll
+    return mejor or Calibracion()
+
+
+def _ajustar_w(muestras, w, tau, iteraciones):
     """Máxima verosimilitud conjunta de sesgo y dispersión, respetando la censura.
 
     Los días en que la máxima final coincide con lo ya observado solo dicen que el resto
@@ -158,9 +191,9 @@ def ajustar(muestras: list[tuple[str, Pronostico, int]], tau: float = 1.0, itera
         if p.f is not None and not (p.o is not None and redondear(p.o) > real)
     ]
     if not validas:
-        return Calibracion()
+        return Calibracion(), -math.inf
     ciudad = np.array([c for c, _, _ in validas])
-    f = np.array([p.f for _, p, _ in validas])
+    f = np.array([p.f_w(w) for _, p, _ in validas])
     sd = np.array([p.sd for _, p, _ in validas])
     real = np.array([r for _, _, r in validas], dtype=float)
     cens = np.array([p.o is not None and redondear(p.o) == r for _, p, r in validas])
@@ -185,7 +218,8 @@ def ajustar(muestras: list[tuple[str, Pronostico, int]], tau: float = 1.0, itera
         ll = _ll_np(f, sd, real, cens, b, s0g[..., None], kg[..., None]).sum(-1)
         i, j = np.unravel_index(np.argmax(ll), ll.shape)
         s0, k = float(s0g[i, j]), float(kg[i, j])
-    return Calibracion(bg, bc, s0, k)
+        ll_total = float(ll[i, j])
+    return Calibracion(bg, bc, s0, k, w=w), ll_total
 
 
 def _phi_np(z):
@@ -203,7 +237,7 @@ def ajustar_platt(muestras: list[tuple[str, Pronostico, int]], cal: Calibracion)
     """Regresión logística de los resultados sobre logit(p) en los umbrales cercanos (Newton)."""
     import numpy as np
 
-    base = Calibracion(cal.sesgo_global, cal.sesgo_ciudad, cal.s0, cal.k)
+    base = Calibracion(cal.sesgo_global, cal.sesgo_ciudad, cal.s0, cal.k, w=cal.w)
     x, y = [], []
     for c, p, real in muestras:
         if p.f is None:

@@ -35,3 +35,15 @@ CIUDADES = {
 }
 
 ESTACIONES = {est for est, _ in CIUDADES.values()}
+
+# Código del contrato de máxima diaria en ForecastEx (UH + aeropuerto) → carpeta de datos.
+# Comprobado con los contratos liquidados: se resuelven con el valor RTMA de la carpeta y
+# la regla «estrictamente mayor que el umbral».
+CONTRATOS = {
+    "ATL": "atlanta", "AUS": "austin", "BNA": "nashville", "BOS": "boston",
+    "CLT": "charlotte", "DCA": "washington_dc", "DFW": "dallas", "DTW": "detroit",
+    "HOU": "houston", "JAX": "jacksonville", "LAS": "las_vegas", "LAX": "los_angeles",
+    "LGA": "new_york_city", "MDW": "chicago", "MIA": "miami", "MSP": "minneapolis",
+    "OKC": "oklahoma_city", "PHL": "philadelphia", "PHX": "phoenix", "SAT": "san_antonio",
+    "SEA": "seattle", "SFO": "san_francisco", "DEN": "denver",
+}

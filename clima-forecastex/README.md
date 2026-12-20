@@ -46,11 +46,46 @@ cruzada dejando una fecha fuera: los parámetros de cada fecha se ajustan sin ve
 | Momento de decisión | Error medio | Acierto ±1 °F | Brier modelo | Brier NBM sin calibrar |
 |---|---|---|---|---|
 | Día anterior (~8:25 a. m. ET) | 1,95 °F | 48% | 0,124 | 0,135 |
-| Mañana del día (~8:25 a. m. ET) | 1,57 °F | 58% | 0,099 | 0,111 |
-| Mediodía (~2:25 p. m. ET) | 1,41 °F | 63% | 0,087 | 0,105 |
+| Mañana del día (~9:50 a. m. ET) | 1,56 °F | 58% | 0,099 | 0,111 |
+| Mediodía (~3:50 p. m. ET) | 0,49 °F | 90% | 0,032 | 0,056 |
 
 En los tres horizontes, las probabilidades fuera de muestra están bien calibradas: cuando el
 modelo dice 70%, ocurre alrededor de 70%. El detalle está en `informe_backtest.json`.
+
+## Paper trading contra precios reales: el mercado gana
+
+ForecastEx publica cada operación ejecutada (`pairs_AAAAMMDD.csv`, casi en tiempo real).
+Los contratos que se negocian son `UH` + aeropuerto (UHLGA = Nueva York, UHDFW = Dallas…).
+Comprobé con los contratos liquidados que se resuelven con el valor RTMA de estos datos y la
+regla «estrictamente mayor».
+
+`python -m fex_clima.paper historico` simula, sin mirar el futuro, unas 58.000 operaciones
+reales (16 nov – 18 dic). La calibración de cada fecha se ajusta solo con fechas anteriores, y
+cada operación se evalúa con las horas RTMA publicadas hasta el segundo en que se ejecutó.
+
+| | Brier modelo | Brier mercado |
+|---|---|---|
+| Día anterior | 0,230 | 0,172 |
+| Mañana | 0,247 | 0,171 |
+| Mediodía | 0,223 | 0,147 |
+
+Operando cada señal con margen ≥ 5¢ (deslizamiento 1¢ + comisión 1¢): **5.494 señales,
+−10% sobre lo invertido, y solo 6 de 26 días ganadores.** El intervalo de confianza no
+incluye el cero.
+
+**Por qué pierde:** el mercado solo negocia los umbrales con duda real, y ahí sabe más que el
+modelo. Sobre esas operaciones, cuando el modelo dice "menos de 20%" ocurre el 24% de las
+veces; cuando el mercado dice lo mismo, el 8%. Lo más probable es que los participantes usen
+observaciones de las estaciones en tiempo real (cada 1–5 minutos, antes de que se publique el
+valor RTMA horario) y modelos que se actualizan cada hora, como el HRRR.
+
+**Conclusión:** con el NBM y el RTMA publicado no hay ventaja frente a este mercado. Para
+competir haría falta, como mínimo, estimar en tiempo real el valor RTMA de la hora en curso a
+partir de las estaciones (ASOS/MADIS) y modelos horarios. Y aun así habría que volver a
+demostrarlo con este mismo test antes de arriesgar dinero.
+
+`python -m fex_clima.paper vivo` registra en `paper_trading.csv` las señales del momento
+contra la última operación de cada contrato, y liquida las de días ya resueltos.
 
 ## Uso
 
@@ -69,12 +104,8 @@ sugiere un tamaño de ¼ de Kelly, con un tope de 5% del capital por operación.
 
 - **Solo un mes de historia, y en invierno.** Los sesgos por ciudad tienen ruido y
   pueden cambiar con la estación. Vuelve a correr el backtest cada semana.
-- **No hay precios históricos del mercado**, así que este backtest mide calibración, no
-  ganancias. Que el modelo esté calibrado no garantiza ventaja: si el mercado ya está mejor
-  calibrado, no hay nada que ganar. IBKR afirma que sus precios de temperatura son de los
-  pronósticos más precisos que existen.
-- **Siguiente paso obligatorio:** paper trading durante 2–4 semanas. Anota precio, hora y
-  señal de cada contrato, y compara el resultado contra el mercado antes de usar dinero real.
+- **El paper trading histórico es negativo** (ver arriba): el modelo actual no debe usarse
+  con dinero real.
 - La estación es una aproximación al punto de malla. El sesgo por ciudad corrige la parte
   sistemática, no toda.
 - Verifica en IBKR las comisiones de ForecastEx y si tu cuenta, desde tu país, puede operar
