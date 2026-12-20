@@ -22,8 +22,8 @@ from collections import defaultdict
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
-from . import fex, nbm, precios
-from .backtest import bajar_todo, construir_muestras, corrida, obs_con_previo
+from . import fex, metar, nbm, precios
+from .backtest import bajar_todo, construir_muestras, corrida, obs_con_previo, series_metar
 from .ciudades import CIUDADES
 from .modelo import DECISION_NBH, ajustar_completo, prob_mayor, pronostico_nbh, pronostico_nbs
 
@@ -50,11 +50,12 @@ def horizonte_vigente(d: date, t: datetime) -> str | None:
     return vigente
 
 
-def historico(margenes=(0.03, 0.05, 0.10, 0.15), desliz=0.01, comision=0.01):
+def historico(margenes=(0.03, 0.05, 0.10, 0.15), desliz=0.01, comision=0.01, usar_metar=True):
     fechas = fex.fechas_disponibles("new_york_city", "daily")
     fechas = [d for d in fechas if d < date.today() - timedelta(days=1)]
     boletines, reales, obs = bajar_todo(fechas)
-    filas = construir_muestras(fechas, boletines, reales, obs)
+    series = series_metar(fechas) if usar_metar else {}
+    filas = construir_muestras(fechas, boletines, reales, obs, series)
     pron = {(d, c, hz): p for d, c, hz, p, _ in filas}
 
     # Calibración walk-forward: solo fechas anteriores.
@@ -83,9 +84,11 @@ def historico(margenes=(0.03, 0.05, 0.10, 0.15), desliz=0.01, comision=0.01):
             return None
         todas = obs_con_previo(obs, o.ciudad, o.fecha)
         n_pub = sum(1 for h in todas if h.publicada_utc and h.publicada_utc <= o.hora_utc)
-        clave = (o.ciudad, o.fecha, hz, n_pub)
+        serie = series.get(o.ciudad)
+        ult = serie.ultimo_antes(o.hora_utc - metar.DEMORA, o.hora_utc - timedelta(hours=3)) if serie else None
+        clave = (o.ciudad, o.fecha, hz, n_pub, ult[0] if ult else None)
         if clave not in pron_op:
-            pron_op[clave] = pronostico_nbh(b, todas, o.fecha, tz, o.hora_utc)
+            pron_op[clave] = pronostico_nbh(b, todas, o.fecha, tz, o.hora_utc, serie)
         return pron_op[clave]
 
     evaluadas = []
@@ -94,7 +97,7 @@ def historico(margenes=(0.03, 0.05, 0.10, 0.15), desliz=0.01, comision=0.01):
         p = pronostico_en(o, hz) if hz else None
         c = cal.get((hz, o.fecha))
         real = reales.get((o.ciudad, o.fecha))
-        if p is None or c is None or real is None or (p.f is None and p.o is None):
+        if p is None or c is None or real is None or (p.f is None and p.o is None and p.e is None):
             continue
         evaluadas.append((o, hz, prob_mayor(o.ciudad, p, c, o.umbral), 1.0 if real > o.umbral else 0.0))
     print(f"Operaciones dentro de las ventanas y con modelo walk-forward: {len(evaluadas)}")
@@ -178,9 +181,95 @@ def historico(margenes=(0.03, 0.05, 0.10, 0.15), desliz=0.01, comision=0.01):
         )
         print("      por horizonte: " + ", ".join(f"{k} {v[0]} señales {v[1]:+.2f}" for k, v in por_hz.items()))
 
+    informe["informacion_incremental"] = informacion_incremental(evaluadas)
+    informe["sesgo_favoritos"] = sesgo_favoritos(evaluadas)
     (RAIZ / "informe_paper_historico.json").write_text(json.dumps(informe, indent=1, ensure_ascii=False))
     print("\nGuardado: informe_paper_historico.json")
     return informe, evaluadas
+
+
+def _logit(p):
+    import numpy as np
+
+    p = np.clip(p, 0.01, 0.99)
+    return np.log(p / (1 - p))
+
+
+def _logistica(X, Y):
+    import numpy as np
+
+    w = np.zeros(X.shape[1])
+    for _ in range(30):
+        q = 1 / (1 + np.exp(-X @ w))
+        H = (X * (q * (1 - q))[:, None]).T @ X + 1e-6 * np.eye(X.shape[1])
+        w += np.linalg.solve(H, X.T @ (Y - q))
+    return w
+
+
+def informacion_incremental(evaluadas):
+    """¿Aporta el modelo algo que el precio no tenga? y ~ logit(precio) + logit(modelo)."""
+    import numpy as np
+
+    print("\n¿El modelo aporta información además del precio? (peso del modelo; 0 = nada)")
+    out = {}
+    for hz in ("dia_anterior", "manana", "mediodia", None):
+        e = [x for x in evaluadas if hz is None or x[1] == hz]
+        if len(e) < 100:
+            continue
+        pk = np.array([x[0].precio_si for x in e])
+        pm = np.array([x[2] for x in e])
+        y = np.array([x[3] for x in e])
+        f = np.array([x[0].fecha.toordinal() for x in e])
+        X = np.column_stack([_logit(pk), _logit(pm), np.ones(len(y))])
+        w = _logistica(X, y)
+        ud = np.unique(f)
+        idx = {d: np.where(f == d)[0] for d in ud}
+        rnd = np.random.default_rng(0)
+        bs = [_logistica(X[s], y[s])[1] for s in (np.concatenate([idx[d] for d in rnd.choice(ud, len(ud))]) for _ in range(300))]
+        lo, hi = np.percentile(bs, [2.5, 97.5])
+        nombre = hz or "todos"
+        out[nombre] = {"peso_mercado": round(float(w[0]), 3), "peso_modelo": round(float(w[1]), 3), "ic95_modelo": [round(float(lo), 3), round(float(hi), 3)]}
+        print(f"  {nombre:>12}: peso mercado {w[0]:.2f}, peso modelo {w[1]:+.2f}, IC95% [{lo:+.2f}, {hi:+.2f}]")
+    return out
+
+
+def sesgo_favoritos(evaluadas, costo=0.02, margenes=(0.02, 0.04)):
+    """Walk-forward: recalibra el precio del mercado, p' = σ(a·logit(precio) + c), con fechas previas."""
+    import numpy as np
+
+    print(f"\nSesgo de favoritos (solo precio de mercado recalibrado, costo {costo:.2f}):")
+    out = {}
+    for hz in ("dia_anterior", "manana", "mediodia"):
+        e = sorted([x for x in evaluadas if x[1] == hz], key=lambda x: x[0].hora_utc)
+        fechas = sorted({x[0].fecha for x in e})
+        for m in margenes:
+            tomadas, vistos = [], set()
+            for d in fechas[MIN_FECHAS_ENTRENO:]:
+                tr = [x for x in e if x[0].fecha < d]
+                a, c = _logistica(np.column_stack([_logit(np.array([x[0].precio_si for x in tr])), np.ones(len(tr))]), np.array([x[3] for x in tr]))
+                for o, _, _, y in (x for x in e if x[0].fecha == d):
+                    if o.contrato in vistos:
+                        continue
+                    pp = float(1 / (1 + np.exp(-(a * _logit(o.precio_si) + c))))
+                    if pp - (o.precio_si + costo) >= m:
+                        tomadas.append((d, y - (o.precio_si + costo)))
+                    elif (1 - pp) - (o.precio_no + costo) >= m:
+                        tomadas.append((d, (1 - y) - (o.precio_no + costo)))
+                    else:
+                        continue
+                    vistos.add(o.contrato)
+            if not tomadas:
+                continue
+            por_dia = defaultdict(float)
+            for d, v in tomadas:
+                por_dia[d] += v
+            dias = np.array(list(por_dia.values()))
+            bs = [np.random.default_rng(i).choice(dias, len(dias)).sum() for i in range(2000)]
+            tot = sum(v for _, v in tomadas)
+            r = {"senales": len(tomadas), "pnl_usd": round(tot, 2), "ic95": [round(float(np.percentile(bs, 2.5)), 2), round(float(np.percentile(bs, 97.5)), 2)], "dias_ganadores": f"{int((dias > 0).sum())}/{len(dias)}"}
+            out[f"{hz}_margen_{m:.2f}"] = r
+            print(f"  {hz:>12} margen ≥ {m:.2f}: {len(tomadas):5d} señales, P&L {tot:+.2f} USD, IC95% {r['ic95']}, días ganadores {r['dias_ganadores']}")
+    return out
 
 
 # ---------------------------------------------------------------------------------------
@@ -247,6 +336,7 @@ def vivo(margen=0.05, desliz=0.01, comision=0.01, frescura_min=30):
     nbh = nbm.bajar(nbh_c, "nbh", estaciones, usar_cache=False)
     nbs = nbm.bajar(nbs_c, "nbs", estaciones, usar_cache=False)
 
+    series = metar.series_ciudades(ahora.date() - timedelta(days=1), ahora.date() + timedelta(days=1), usar_cache=False)
     nuevas = 0
     pron_cache = {}
     for o in sorted(ultima.values(), key=lambda x: x.contrato):
@@ -261,7 +351,8 @@ def vivo(margen=0.05, desliz=0.01, comision=0.01, frescura_min=30):
                 continue  # tarde: el mercado ya ve casi toda la curva; el modelo no está validado ahí
             clave = (o.ciudad, o.fecha, "nbh")
             if clave not in pron_cache:
-                pron_cache[clave] = pronostico_nbh(nbh[est], fex.horas_observadas(o.ciudad, o.fecha, tz), o.fecha, tz, ahora)
+                todas = fex.horas_observadas(o.ciudad, o.fecha - timedelta(days=1), tz) + fex.horas_observadas(o.ciudad, o.fecha, tz)
+                pron_cache[clave] = pronostico_nbh(nbh[est], todas, o.fecha, tz, ahora, series.get(o.ciudad))
         elif o.fecha == hoy_local + timedelta(days=1):
             hz = "dia_anterior"
             clave = (o.ciudad, o.fecha, "nbs")
@@ -272,7 +363,7 @@ def vivo(margen=0.05, desliz=0.01, comision=0.01, frescura_min=30):
         if (o.contrato, hz) in ya:
             continue
         p = pron_cache[clave]
-        if p.f is None and p.o is None:
+        if p.f is None and p.o is None and p.e is None:
             continue
         pm = prob_mayor(o.ciudad, p, Calibracion(**cal_todas[hz]), o.umbral)
         for lado, prob, precio in (("SI", pm, o.precio_si), ("NO", 1 - pm, o.precio_no)):
@@ -304,9 +395,10 @@ def main(argv=None):
     ap.add_argument("--margen", type=float, default=0.05)
     ap.add_argument("--desliz", type=float, default=0.01)
     ap.add_argument("--comision", type=float, default=0.01)
+    ap.add_argument("--sin_metar", action="store_true", help="historico sin observaciones METAR")
     a = ap.parse_args(argv)
     if a.modo == "historico":
-        historico(desliz=a.desliz, comision=a.comision)
+        historico(desliz=a.desliz, comision=a.comision, usar_metar=not a.sin_metar)
     else:
         vivo(margen=a.margen, desliz=a.desliz, comision=a.comision)
 

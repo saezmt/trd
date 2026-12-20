@@ -59,7 +59,7 @@ Los contratos que se negocian son `UH` + aeropuerto (UHLGA = Nueva York, UHDFW =
 Comprobé con los contratos liquidados que se resuelven con el valor RTMA de estos datos y la
 regla «estrictamente mayor».
 
-`python -m fex_clima.paper historico` simula, sin mirar el futuro, unas 58.000 operaciones
+`python -m fex_clima.paper historico` (añade `--sin_metar` para comparar) simula, sin mirar el futuro, unas 58.000 operaciones
 reales (16 nov – 18 dic). La calibración de cada fecha se ajusta solo con fechas anteriores, y
 cada operación se evalúa con las horas RTMA publicadas hasta el segundo en que se ejecutó.
 
@@ -79,10 +79,31 @@ veces; cuando el mercado dice lo mismo, el 8%. Lo más probable es que los parti
 observaciones de las estaciones en tiempo real (cada 1–5 minutos, antes de que se publique el
 valor RTMA horario) y modelos que se actualizan cada hora, como el HRRR.
 
-**Conclusión:** con el NBM y el RTMA publicado no hay ventaja frente a este mercado. Para
-competir haría falta, como mínimo, estimar en tiempo real el valor RTMA de la hora en curso a
-partir de las estaciones (ASOS/MADIS) y modelos horarios. Y aun así habría que volver a
-demostrarlo con este mismo test antes de arriesgar dinero.
+### Segundo intento: observaciones METAR en tiempo real
+
+El valor RTMA de cada hora se publica ~45 min después; el METAR del aeropuerto del contrato
+(minuto :51) llega en ~5 min. Medido sobre 23 ciudades: el METAR solo anticipa mal el RTMA
+(error de 1–3 °F, porque el punto de malla no está en el aeropuerto), pero
+**último RTMA + 0,7 × cambio del METAR en la hora** lo anticipa con 1,16 °F de error medio
+(repetir el último valor da 1,87 °F). El modelo usa esa estimación para la hora no publicada
+y para el desvío frente al pronóstico (`fex_clima/metar.py`).
+
+Mejora el modelo por sí solo (Brier de mediodía: 0,0315 → 0,0291), pero **no cambia nada
+frente al mercado**: Brier 0,234 frente a 0,165, y −11% sobre lo invertido.
+
+**Prueba definitiva:** se ajusta una regresión del resultado sobre el logit del precio y el
+del modelo. El peso del modelo es −0,04 (IC95% [−0,17, +0,11]), es decir, **cero**: todo lo
+que sabe el modelo (NBM, RTMA, METAR) ya está en el precio. Lo más probable es que los
+participantes usen datos de 1–5 minutos, modelos horarios (HRRR) o la misma estimación más
+rápido.
+
+**Único indicio positivo:** el día anterior, el precio del mercado se queda algo corto con los
+favoritos (peso 1,23 > 1). Recalibrando solo el precio, en walk-forward y con 2¢ de costo, da
++1,8¢ por contrato (1.498 señales, 10 de 18 días ganadores), pero el IC95% del P&L es
+[−25, +77] USD: **no es significativo**. Habría que seguirlo varias semanas en vivo antes de
+creer en él.
+
+**Conclusión:** con datos públicos gratuitos no hay ventaja demostrable en este mercado.
 
 `python -m fex_clima.paper vivo` registra en `paper_trading.csv` las señales del momento
 contra la última operación de cada contrato, y liquida las de días ya resueltos.

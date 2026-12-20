@@ -19,7 +19,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from . import fex, nbm
+from . import fex, metar, nbm
 from .ciudades import CIUDADES
 from .modelo import Calibracion, prob_mayor, pronostico_nbh, pronostico_nbs
 
@@ -61,8 +61,11 @@ def main(argv=None):
     if fecha == hoy_local:
         c = nbm.ultima_corrida("nbh", ahora)
         b = nbm.bajar(c, "nbh", {est}, usar_cache=False)[est]
-        obs = fex.horas_observadas(a.ciudad, fecha, tz_nombre)
-        p = pronostico_nbh(b, obs, fecha, tz_nombre, ahora)
+        obs = fex.horas_observadas(a.ciudad, fecha - timedelta(days=1), tz_nombre) + fex.horas_observadas(
+            a.ciudad, fecha, tz_nombre
+        )
+        series = metar.series_ciudades(fecha - timedelta(days=1), fecha + timedelta(days=1), usar_cache=False)
+        p = pronostico_nbh(b, obs, fecha, tz_nombre, ahora, series.get(a.ciudad))
         horizonte = "manana" if ahora.astimezone(tz).hour < 12 else "mediodia"
         fuente = f"NBH {c:%Y-%m-%d %Hz}"
     else:
@@ -78,6 +81,8 @@ def main(argv=None):
     print(f"\n{a.ciudad} ({est}) — contrato del {fecha}  |  pronóstico {fuente}  |  calibración «{horizonte}»")
     if p.o is not None:
         print(f"Máxima ya observada hoy (RTMA): {p.o:.1f} °F → {fex.redondear(p.o)} °F  ({p.horas_obs} horas publicadas)")
+    if p.e is not None:
+        print(f"Hora aún no publicada estimada con el METAR del aeropuerto: {p.e:.1f} °F")
     if p.f is not None:
         print(
             f"Máxima pronosticada para las horas restantes: NBM {p.f:.0f} °F (σ NBM {p.sd:.0f}) → "

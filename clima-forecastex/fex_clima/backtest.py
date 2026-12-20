@@ -2,8 +2,8 @@
 
 Para cada fecha con datos de ForecastEx y tres momentos de decisión:
   dia_anterior : NBS de las 12z del día anterior (decisión ~13:25 UTC del día anterior)
-  manana       : NBH de las 12z del mismo día + horas RTMA ya publicadas (~14:50 UTC)
-  mediodia     : NBH de las 18z del mismo día + horas RTMA ya publicadas (~20:50 UTC)
+  manana       : NBH de las 12z + horas RTMA publicadas + METAR del aeropuerto (15:00 UTC)
+  mediodia     : NBH de las 18z + horas RTMA publicadas + METAR del aeropuerto (21:00 UTC)
 
 La calibración se evalúa con validación cruzada dejando una fecha fuera: los
 parámetros de cada fecha se ajustan sin mirar esa fecha.
@@ -21,7 +21,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from . import fex, nbm
+from . import fex, metar, nbm
 from .ciudades import CIUDADES, ESTACIONES
 from .modelo import (
     DECISION_NBH,
@@ -85,7 +85,11 @@ def obs_con_previo(obs, c, d):
     return obs.get((c, d - timedelta(days=1)), []) + obs.get((c, d), [])
 
 
-def construir_muestras(fechas, boletines, reales, obs):
+def series_metar(fechas):
+    return metar.series_ciudades(fechas[0] - timedelta(days=2), fechas[-1] + timedelta(days=2))
+
+
+def construir_muestras(fechas, boletines, reales, obs, series=None):
     filas = []
     for d in fechas:
         for c, (est, tz) in CIUDADES.items():
@@ -98,7 +102,9 @@ def construir_muestras(fechas, boletines, reales, obs):
             for hz, h in (("manana", 12), ("mediodia", 18)):
                 b = boletines.get((corrida(d, h), "nbh"), {}).get(est)
                 if b:
-                    p = pronostico_nbh(b, obs_con_previo(obs, c, d), d, tz, corrida(d, h) + DECISION_NBH)
+                    p = pronostico_nbh(
+                        b, obs_con_previo(obs, c, d), d, tz, corrida(d, h) + DECISION_NBH, (series or {}).get(c)
+                    )
                     filas.append((d, c, hz, p, real))
     return filas
 
@@ -145,7 +151,7 @@ def main():
     fechas = [d for d in fechas if d < hoy - timedelta(days=1)]
     print(f"Fechas con liquidación: {fechas[0]} a {fechas[-1]} ({len(fechas)} días)")
     boletines, reales, obs = bajar_todo(fechas)
-    filas = construir_muestras(fechas, boletines, reales, obs)
+    filas = construir_muestras(fechas, boletines, reales, obs, series_metar(fechas))
 
     informe = {"fechas": [str(fechas[0]), str(fechas[-1])], "horizontes": {}}
     calibraciones = {}

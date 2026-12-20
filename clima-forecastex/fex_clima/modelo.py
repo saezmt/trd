@@ -20,10 +20,14 @@ from .nbm import Boletin
 
 UTC = timezone.utc
 DEMORA_NBM = timedelta(minutes=85)  # el boletín de la corrida HH sale ~HH:20-HH:25 + 1 h
-# Decisión intradía: 2 h 50 min tras la corrida, cuando ya se publicaron las horas +1 y +2
-# del RTMA y se puede medir el desvío de esa misma corrida.
-DECISION_NBH = timedelta(hours=2, minutes=50)
+# Decisión intradía: 3 h tras la corrida. Ya se publicaron las horas +1 y +2 del RTMA (se
+# puede medir el desvío de esa corrida) y el METAR de las +2:51 anticipa la hora +3.
+DECISION_NBH = timedelta(hours=3)
 HORAS_DELTA = 3
+# Estimación de la hora RTMA aún no publicada: último RTMA + BETA · cambio del METAR del
+# aeropuerto en esa hora. Error típico medido: ~1,2 °F (vs 1,9 °F repitiendo el último valor).
+BETA_METAR = 0.7
+SIGMA_E = 1.2
 
 
 def horas_utc_del_dia(fecha: date, tz_nombre: str) -> list[datetime]:
@@ -46,6 +50,7 @@ class Pronostico:
     horas_pron: int
     resto: tuple[tuple[float, float], ...] = ()  # (TMP, TSD) de cada hora que falta
     delta: float = 0.0  # desvío observado − pronóstico en las últimas horas
+    e: float | None = None  # estimación (METAR) de la hora RTMA ya ocurrida pero no publicada
 
     def f_w(self, w: float) -> float | None:
         if not self.resto or w == 0 or self.delta == 0:
@@ -72,9 +77,13 @@ def pronostico_nbs(nbs: Boletin, fecha: date, tz_nombre: str) -> Pronostico:
 
 
 def pronostico_nbh(
-    nbh: Boletin, obs: list[Hora], fecha: date, tz_nombre: str, decision_utc: datetime
+    nbh: Boletin, obs: list[Hora], fecha: date, tz_nombre: str, decision_utc: datetime, serie=None
 ) -> Pronostico:
-    """Pronóstico intradía: máxima observada hasta la decisión + NBH horario para el resto."""
+    """Pronóstico intradía: máxima observada hasta la decisión + NBH horario para el resto.
+
+    Con `serie` (METAR del aeropuerto) estima además la hora RTMA siguiente a la última
+    publicada, que en tiempo real se conoce ~50 min antes de que ForecastEx la publique.
+    """
     horas = horas_utc_del_dia(fecha, tz_nombre)
     del_dia = set(horas)
     vistas = {
@@ -85,15 +94,30 @@ def pronostico_nbh(
         and h.hora_local.astimezone(UTC) in del_dia
     }
     o = max(vistas.values()) if vistas else None
-    cand = [(nbh.tmp[h][0], nbh.tmp[h][1] or 2) for h in horas if h not in vistas and h in nbh.tmp]
-    # Desvío de esta misma corrida en las últimas horas observadas (de este día o del anterior).
     todas = {h.hora_local.astimezone(UTC): h.temp_f for h in obs if h.publicada_utc and h.publicada_utc <= decision_utc}
+    # Hora siguiente a la última publicada, estimada con la tendencia del METAR.
+    e, h_est = None, None
+    if serie is not None and todas:
+        hp = max(todas)
+        hn = hp + timedelta(hours=1)
+        e1, e0 = serie.estimacion_hora(hn, decision_utc), serie.estimacion_hora(hp, decision_utc)
+        if e1 is not None and e0 is not None:
+            h_est = hn
+            todas_e = dict(todas)
+            todas_e[hn] = todas[hp] + BETA_METAR * (e1 - e0)
+            if hn in del_dia:
+                e = todas_e[hn]
+            todas = todas_e
+    cand = [
+        (nbh.tmp[h][0], nbh.tmp[h][1] or 2) for h in horas if h not in vistas and h != h_est and h in nbh.tmp
+    ]
+    # Desvío de esta misma corrida en las últimas horas observadas (de este día o del anterior).
     comunes = sorted(h for h in todas if h in nbh.tmp)[-HORAS_DELTA:]
     delta = sum(todas[h] - nbh.tmp[h][0] for h in comunes) / len(comunes) if comunes else 0.0
     if not cand:
-        return Pronostico(None, 1, o, len(vistas), 0)
+        return Pronostico(None, 1, o, len(vistas), 0, e=e)
     f, sd = max(cand)
-    return Pronostico(float(f), float(sd), o, len(vistas), len(cand), tuple(cand), delta)
+    return Pronostico(float(f), float(sd), o, len(vistas), len(cand), tuple(cand), delta, e)
 
 
 def _phi(z: float) -> float:
@@ -122,10 +146,15 @@ def prob_mayor(ciudad: str, p: Pronostico, cal: Calibracion, umbral: int) -> flo
     """P(R > umbral), regla del contrato «Daily Temp» (estrictamente mayor)."""
     if p.o is not None and redondear(p.o) > umbral:
         return 1.0
-    if p.f is None:
+    if p.f is None and p.e is None:
         return 0.0 if p.o is not None else float("nan")
-    pr = 1 - _phi((umbral + 0.5 - cal.mu(ciudad, p)) / cal.s(p))
-    return _platt(pr, cal.platt_a, cal.platt_c)
+    x = umbral + 0.5
+    no_supera = 1.0
+    if p.e is not None:
+        no_supera *= _phi((x - p.e) / SIGMA_E)
+    if p.f is not None:
+        no_supera *= _phi((x - cal.mu(ciudad, p)) / cal.s(p))
+    return _platt(1 - no_supera, cal.platt_a, cal.platt_c)
 
 
 def _platt(pr: float, a: float, c: float) -> float:
@@ -139,29 +168,21 @@ def prob_mayor_igual(ciudad: str, p: Pronostico, cal: Calibracion, umbral: int) 
     return prob_mayor(ciudad, p, cal, umbral - 1)
 
 
-def log_verosimilitud(ciudad: str, p: Pronostico, cal: Calibracion, real: int) -> float:
-    """Probabilidad de observar exactamente R = real (con censura por la máxima observada)."""
-    if p.f is None:
-        return 0.0
-    mu, s = cal.mu(ciudad, p), cal.s(p)
-    hi = _phi((real + 0.5 - mu) / s)
-    if p.o is not None and redondear(p.o) == real:
-        pr = hi
-    elif p.o is not None and redondear(p.o) > real:
-        return 0.0  # inconsistente: se descarta
-    else:
-        pr = hi - _phi((real - 0.5 - mu) / s)
-    return math.log(max(pr, 1e-6))
+def _ll_np(f, sd, real, censurada, b, s0, k, e):
+    """Log-verosimilitud por muestra (vectorizada; b, s0 y k pueden ser mallas que se difunden).
 
-
-def _ll_np(f, sd, real, censurada, b, s0, k):
-    """Log-verosimilitud por muestra (vectorizada; b, s0 y k pueden ser mallas que se difunden)."""
+    P(R = real) = F(real + ½) − F(real − ½), con F(x) = P(máx < x) = 1[o < x]·Φe(x)·ΦY(x).
+    """
     import numpy as np
 
     s = np.sqrt(s0**2 + (k * sd) ** 2)
     mu = f + b
-    hi = _phi_np((real + 0.5 - mu) / s)
-    lo = np.where(censurada, 0.0, _phi_np((real - 0.5 - mu) / s))
+    sin_e = np.isnan(e)
+    e0 = np.where(sin_e, 0.0, e)
+    ge_hi = np.where(sin_e, 1.0, _phi_np((real + 0.5 - e0) / SIGMA_E))
+    ge_lo = np.where(sin_e, 1.0, _phi_np((real - 0.5 - e0) / SIGMA_E))
+    hi = _phi_np((real + 0.5 - mu) / s) * ge_hi
+    lo = np.where(censurada, 0.0, _phi_np((real - 0.5 - mu) / s) * ge_lo)
     return np.log(np.maximum(hi - lo, 1e-6))
 
 
@@ -197,6 +218,7 @@ def _ajustar_w(muestras, w, tau, iteraciones):
     sd = np.array([p.sd for _, p, _ in validas])
     real = np.array([r for _, _, r in validas], dtype=float)
     cens = np.array([p.o is not None and redondear(p.o) == r for _, p, r in validas])
+    e = np.array([np.nan if p.e is None else p.e for _, p, _ in validas])
 
     malla_b = np.arange(-6, 6.01, 0.05)
     s0g, kg = np.meshgrid(np.arange(0.3, 4.01, 0.05), np.arange(0.0, 2.01, 0.05), indexing="ij")
@@ -205,17 +227,17 @@ def _ajustar_w(muestras, w, tau, iteraciones):
     for _ in range(iteraciones):
         # 1) sesgo global con las ciudades en su desvío actual
         desv = np.array([bc[c] - bg for c in ciudad])
-        ll = _ll_np(f[None] + desv[None], sd[None], real[None], cens[None], malla_b[:, None], s0, k).sum(-1)
+        ll = _ll_np(f[None] + desv[None], sd[None], real[None], cens[None], malla_b[:, None], s0, k, e[None]).sum(-1)
         bg = float(malla_b[np.argmax(ll)])
         # 2) sesgo de cada ciudad, con prior centrado en el global
         for c in bc:
             m = ciudad == c
-            ll = _ll_np(f[m][None], sd[m][None], real[m][None], cens[m][None], malla_b[:, None], s0, k).sum(-1)
+            ll = _ll_np(f[m][None], sd[m][None], real[m][None], cens[m][None], malla_b[:, None], s0, k, e[m][None]).sum(-1)
             ll -= (malla_b - bg) ** 2 / (2 * tau**2)
             bc[c] = float(malla_b[np.argmax(ll)])
         # 3) dispersión
         b = np.array([bc[c] for c in ciudad])
-        ll = _ll_np(f, sd, real, cens, b, s0g[..., None], kg[..., None]).sum(-1)
+        ll = _ll_np(f, sd, real, cens, b, s0g[..., None], kg[..., None], e).sum(-1)
         i, j = np.unravel_index(np.argmax(ll), ll.shape)
         s0, k = float(s0g[i, j]), float(kg[i, j])
         ll_total = float(ll[i, j])
