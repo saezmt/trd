@@ -50,12 +50,12 @@ def horizonte_vigente(d: date, t: datetime) -> str | None:
     return vigente
 
 
-def historico(margenes=(0.03, 0.05, 0.10, 0.15), desliz=0.01, comision=0.01, usar_metar=True):
+def historico(margenes=(0.03, 0.05, 0.10, 0.15), desliz=0.01, comision=0.01, usar_metar=True, oraculo=False):
     fechas = fex.fechas_disponibles("new_york_city", "daily")
     fechas = [d for d in fechas if d < date.today() - timedelta(days=1)]
     boletines, reales, obs = bajar_todo(fechas)
     series = series_metar(fechas) if usar_metar else {}
-    filas = construir_muestras(fechas, boletines, reales, obs, series)
+    filas = construir_muestras(fechas, boletines, reales, obs, series, oraculo)
     pron = {(d, c, hz): p for d, c, hz, p, _ in filas}
 
     # Calibración walk-forward: solo fechas anteriores.
@@ -86,9 +86,10 @@ def historico(margenes=(0.03, 0.05, 0.10, 0.15), desliz=0.01, comision=0.01, usa
         n_pub = sum(1 for h in todas if h.publicada_utc and h.publicada_utc <= o.hora_utc)
         serie = series.get(o.ciudad)
         ult = serie.ultimo_antes(o.hora_utc - metar.DEMORA, o.hora_utc - timedelta(hours=3)) if serie else None
-        clave = (o.ciudad, o.fecha, hz, n_pub, ult[0] if ult else None)
+        hora_actual = o.hora_utc.replace(minute=0, second=0, microsecond=0) if oraculo else None
+        clave = (o.ciudad, o.fecha, hz, n_pub, ult[0] if ult else None, hora_actual)
         if clave not in pron_op:
-            pron_op[clave] = pronostico_nbh(b, todas, o.fecha, tz, o.hora_utc, serie)
+            pron_op[clave] = pronostico_nbh(b, todas, o.fecha, tz, o.hora_utc, serie, oraculo)
         return pron_op[clave]
 
     evaluadas = []
@@ -182,9 +183,13 @@ def historico(margenes=(0.03, 0.05, 0.10, 0.15), desliz=0.01, comision=0.01, usa
         print("      por horizonte: " + ", ".join(f"{k} {v[0]} señales {v[1]:+.2f}" for k, v in por_hz.items()))
 
     informe["informacion_incremental"] = informacion_incremental(evaluadas)
-    informe["sesgo_favoritos"] = sesgo_favoritos(evaluadas)
-    (RAIZ / "informe_paper_historico.json").write_text(json.dumps(informe, indent=1, ensure_ascii=False))
-    print("\nGuardado: informe_paper_historico.json")
+    if oraculo:
+        nombre = "informe_paper_oraculo.json"
+    else:
+        informe["sesgo_favoritos"] = sesgo_favoritos(evaluadas)
+        nombre = "informe_paper_historico.json"
+    (RAIZ / nombre).write_text(json.dumps(informe, indent=1, ensure_ascii=False))
+    print(f"\nGuardado: {nombre}")
     return informe, evaluadas
 
 
@@ -396,9 +401,12 @@ def main(argv=None):
     ap.add_argument("--desliz", type=float, default=0.01)
     ap.add_argument("--comision", type=float, default=0.01)
     ap.add_argument("--sin_metar", action="store_true", help="historico sin observaciones METAR")
+    ap.add_argument(
+        "--oraculo", action="store_true", help="historico con un sensor perfecto (techo de lo que vale medir en vivo)"
+    )
     a = ap.parse_args(argv)
     if a.modo == "historico":
-        historico(desliz=a.desliz, comision=a.comision, usar_metar=not a.sin_metar)
+        historico(desliz=a.desliz, comision=a.comision, usar_metar=not a.sin_metar, oraculo=a.oraculo)
     else:
         vivo(margen=a.margen, desliz=a.desliz, comision=a.comision)
 

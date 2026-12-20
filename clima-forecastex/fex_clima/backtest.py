@@ -89,7 +89,7 @@ def series_metar(fechas):
     return metar.series_ciudades(fechas[0] - timedelta(days=2), fechas[-1] + timedelta(days=2))
 
 
-def construir_muestras(fechas, boletines, reales, obs, series=None):
+def construir_muestras(fechas, boletines, reales, obs, series=None, oraculo=False):
     filas = []
     for d in fechas:
         for c, (est, tz) in CIUDADES.items():
@@ -103,7 +103,7 @@ def construir_muestras(fechas, boletines, reales, obs, series=None):
                 b = boletines.get((corrida(d, h), "nbh"), {}).get(est)
                 if b:
                     p = pronostico_nbh(
-                        b, obs_con_previo(obs, c, d), d, tz, corrida(d, h) + DECISION_NBH, (series or {}).get(c)
+                        b, obs_con_previo(obs, c, d), d, tz, corrida(d, h) + DECISION_NBH, (series or {}).get(c), oraculo
                     )
                     filas.append((d, c, hz, p, real))
     return filas

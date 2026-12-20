@@ -105,6 +105,25 @@ creer en él.
 
 **Conclusión:** con datos públicos gratuitos no hay ventaja demostrable en este mercado.
 
+### ¿Y un termómetro propio? Techo con un sensor perfecto
+
+`python -m fex_clima.paper historico --oraculo` simula un sensor perfecto: en cada operación
+conoce el valor RTMA exacto de la hora ya ocurrida y aún no publicada (~45 min de adelanto).
+Es el máximo que podría aportar cualquier termómetro propio.
+
+| Horizonte | Brier modelo | Brier mercado | Peso del modelo (IC95%) | P&L margen ≥ 5¢ |
+|---|---|---|---|---|
+| Mañana | 0,231 | 0,172 | +0,05 [−0,19, +0,32] | −128 USD |
+| Mediodía | **0,138** | 0,147 | **+0,52 [+0,41, +0,65]** | **+58 USD** (813 señales) |
+
+Solo a partir de media tarde, cuando la máxima se decide en las horas que faltan publicar, un
+sensor perfecto le gana al mercado: unos +7¢ por contrato. Pero:
+- Es el techo. Un sensor real mide la temperatura del lugar, no el valor del análisis RTMA;
+  la estimación con METAR (error 1,16 °F) no aportó nada.
+- Un sensor cubre una sola ciudad: ~1/22 de esas señales, unos 37 contratos al mes.
+- Un sensor que alimente redes públicas (CWOP/MADIS) puede entrar en el propio RTMA. Eso
+  sería influir en la liquidación: no hay que hacerlo.
+
 `python -m fex_clima.paper vivo` registra en `paper_trading.csv` las señales del momento
 contra la última operación de cada contrato, y liquida las de días ya resueltos.
 
